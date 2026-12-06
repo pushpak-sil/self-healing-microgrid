@@ -78,7 +78,6 @@ export function Oscilloscope() {
                 x={point.end - end}
                 stroke="var(--tone-danger)"
                 strokeDasharray="3 3"
-                label={{ value: 'CB' + (point.branch + 1), position: 'insideTop', offset: 10 + point.branch * 12, fill: 'var(--tone-danger)', fontSize: 9 }}
               />
             ))}
             {hasSamples && (
