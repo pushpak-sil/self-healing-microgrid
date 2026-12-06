@@ -2,7 +2,7 @@ import type { EventSource, EventType, GridEvent, GridTelemetry, SystemStatus } f
 
 const dataPattern = /^DATA,B1:(\d+(?:\.\d+)?),B2:(\d+(?:\.\d+)?),F1:([01]),F2:([01]),TIE:([01])$/;
 const eventPattern = /^(ALERT|WARNING|EVENT|STATUS|SYSTEM):\s*(.+)$/;
-type IncomingEventSource = Exclude<EventSource, 'TX'>;
+type IncomingEventSource = Exclude<EventSource, 'TX' | 'AUTO-RECLOSE'>;
 const eventTypes: Record<IncomingEventSource, EventType> = {
   ALERT: 'alert',
   WARNING: 'warning',

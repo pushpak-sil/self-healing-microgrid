@@ -13,7 +13,7 @@ export interface GridTelemetry {
 }
 
 export type EventType = 'info' | 'alert' | 'warning' | 'reset';
-export type EventSource = 'ALERT' | 'WARNING' | 'EVENT' | 'STATUS' | 'SYSTEM' | 'TX';
+export type EventSource = 'ALERT' | 'WARNING' | 'EVENT' | 'STATUS' | 'SYSTEM' | 'TX' | 'AUTO-RECLOSE';
 
 export interface GridEvent {
   id: number;

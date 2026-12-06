@@ -19,6 +19,8 @@ Open the URL Vite prints, usually **http://localhost:5173/**. Install dependenci
 
 The trip ring estimates the remaining confirmation time from the first over-limit packet. Only a received fault flag confirms that a breaker tripped. Invalid packets leave the last valid reading in place. **Remote Grid Reset** sends a single `R` byte over the connected HC-05. The Arduino accepts the reset only when both branch currents are below 3.00 A. Check **Events** for the transmit record and the Arduino's reply. The relay display follows the next telemetry frame.
 
+**Auto-Reclose** starts off when the dashboard loads. When enabled, it watches for a latched trip and waits 2.5 seconds after both reported currents drop below 3.00 A. **Cancel** switches Auto-Reclose off. Manual reset remains available during the countdown. The Arduino checks the live current again when it receives `R`.
+
 ## Rehearse and record
 
 Choose **Simulate Hardware** or open **?demo=1**. The pots and fault buttons generate the same packet format. **Lower both** brings the simulated currents below the threshold so **Reset** can clear the latch. **Short spike** demonstrates a transient, and **Presentation** runs the scripted sequence when using Demo.
