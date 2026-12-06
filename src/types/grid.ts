@@ -13,7 +13,7 @@ export interface GridTelemetry {
 }
 
 export type EventType = 'info' | 'alert' | 'warning' | 'reset';
-export type EventSource = 'ALERT' | 'WARNING' | 'EVENT' | 'STATUS' | 'SYSTEM' | 'TX' | 'AUTO-RECLOSE';
+export type EventSource = 'ALERT' | 'WARNING' | 'EVENT' | 'STATUS' | 'SYSTEM' | 'TX' | 'SIMULATOR';
 
 export interface GridEvent {
   id: number;
@@ -34,4 +34,5 @@ export type Connection =
   | { kind: 'connected'; label: string };
 
 export const TRIP_LIMIT = 3;
+export const FEEDER_RECOVERY_MS = 1500;
 export const SAMPLE_INTERVAL = 250;

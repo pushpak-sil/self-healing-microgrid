@@ -1,4 +1,4 @@
-import { TRIP_LIMIT } from '../types/grid.ts';
+import { FEEDER_RECOVERY_MS, TRIP_LIMIT } from '../types/grid.ts';
 import type { GridTelemetry } from '../types/grid.ts';
 
 export const CONFIRM_MS = 1000;
@@ -11,6 +11,8 @@ export interface Monitor {
   started: number | null;
   peaks: [number, number];
   pending: [number | null, number | null];
+  recoverySince: [number | null, number | null];
+  restoredFeeder: 1 | 2 | null;
   arrivals: number[];
   windows: TripWindow[];
   trips: number;
@@ -21,9 +23,15 @@ export interface Monitor {
 
 export function emptyMonitor(): Monitor {
   return {
-    started: null, peaks: [0, 0], pending: [null, null], windows: [], arrivals: [],
+    started: null, peaks: [0, 0], pending: [null, null], recoverySince: [null, null],
+    restoredFeeder: null, windows: [], arrivals: [],
     trips: 0, faultSince: null, faultTotal: 0, sequence: null,
   };
+}
+
+export function feederRecoverySeconds(start: number | null, now: number) {
+  if (start === null) return null;
+  return Math.min(FEEDER_RECOVERY_MS, Math.max(0, FEEDER_RECOVERY_MS - (now - start))) / 1000;
 }
 
 export function describeCircuit(data: GridTelemetry) {
@@ -47,6 +55,7 @@ export function lcdLines(data: GridTelemetry | null): readonly [string, string] 
 export function observeTelemetry(state: Monitor, before: GridTelemetry | null, data: GridTelemetry) {
   const now = data.lastUpdated;
   const pending = [...state.pending] as Monitor['pending'];
+  const recoverySince = [...state.recoverySince] as Monitor['recoverySince'];
   const windows = state.windows.filter((window) => window.end >= now - WINDOW_MS);
   const messages: string[] = [];
   const currents = [data.b1, data.b2];
@@ -58,6 +67,9 @@ export function observeTelemetry(state: Monitor, before: GridTelemetry | null, d
   for (const branch of [0, 1] as const) {
     const start = pending[branch];
     const label = 'Branch ' + (branch + 1);
+    recoverySince[branch] = flags[branch] && currents[branch] < TRIP_LIMIT
+      ? recoverySince[branch] ?? now
+      : null;
     if (flags[branch]) {
       pending[branch] = null;
       if (!oldFlags[branch]) {
@@ -81,6 +93,10 @@ export function observeTelemetry(state: Monitor, before: GridTelemetry | null, d
   }
 
   const backup = describeCircuit(data).backup;
+  const feeder = backup === null ? null : backup === 1 ? 2 : 1;
+  const restoredFeeder = feeder !== null && (before?.f1 && before.f2 || state.restoredFeeder === feeder)
+    ? feeder
+    : null;
   if (backup !== null && (!before || describeCircuit(before).backup !== backup)) {
     messages.push('STATUS: Backup active for Branch ' + backup + '.');
   }
@@ -95,6 +111,8 @@ export function observeTelemetry(state: Monitor, before: GridTelemetry | null, d
   const monitor: Monitor = {
     started: state.started ?? now,
     pending,
+    recoverySince,
+    restoredFeeder,
     windows: windows.slice(-120),
     arrivals: [...state.arrivals.filter((time) => time >= now - 1000).slice(-999), now],
     peaks: [Math.max(state.peaks[0], data.b1), Math.max(state.peaks[1], data.b2)],

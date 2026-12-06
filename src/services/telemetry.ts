@@ -1,14 +1,15 @@
 import type { EventSource, EventType, GridEvent, GridTelemetry, SystemStatus } from '../types/grid.ts';
 
 const dataPattern = /^DATA,B1:(\d+(?:\.\d+)?),B2:(\d+(?:\.\d+)?),F1:([01]),F2:([01]),TIE:([01])$/;
-const eventPattern = /^(ALERT|WARNING|EVENT|STATUS|SYSTEM):\s*(.+)$/;
-type IncomingEventSource = Exclude<EventSource, 'TX' | 'AUTO-RECLOSE'>;
+const eventPattern = /^(ALERT|WARNING|EVENT|STATUS|SYSTEM|SIMULATOR):\s*(.+)$/;
+type IncomingEventSource = Exclude<EventSource, 'TX'>;
 const eventTypes: Record<IncomingEventSource, EventType> = {
   ALERT: 'alert',
   WARNING: 'warning',
   EVENT: 'reset',
   STATUS: 'info',
   SYSTEM: 'info',
+  SIMULATOR: 'info',
 };
 
 type GridMessage =

@@ -31,7 +31,7 @@ test('parses grid states and keeps the reported tie state', () => {
 
 test('maps all event prefixes and quotes hardware text for CSV', () => {
   for (const [prefix, type] of Object.entries({
-    ALERT: 'alert', WARNING: 'warning', EVENT: 'reset', STATUS: 'info', SYSTEM: 'info',
+    ALERT: 'alert', WARNING: 'warning', EVENT: 'reset', STATUS: 'info', SYSTEM: 'info', SIMULATOR: 'info',
   })) {
     const text = prefix + ': relay, "closed"';
     const { data } = parseGridLine(text, 0);
@@ -112,7 +112,7 @@ test('manual disconnect closes the port once without reporting a lost connection
   assert.equal(lost, false);
 });
 
-test('demo trips after a one-second overload and reaches both tie states, blackout, and reset', (t) => {
+test('scripted Demo trips, enters blackout, and restores both tie-feed directions', (t) => {
   t.mock.method(Math, 'random', () => 0.25);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const readings = [];
@@ -132,11 +132,12 @@ test('demo trips after a one-second overload and reaches both tie states, blacko
   assert.equal(readings.at(-1).systemStatus, 'B1_ISOLATED');
   assert.equal(readings.at(-1).tie, true);
 
-  for (let index = 0; index < 25; index++) t.mock.timers.tick(2300);
+  for (let index = 0; index < 260; index++) t.mock.timers.tick(100);
   assert.ok(readings.some(({ f2, tie }) => f2 && tie));
   assert.ok(readings.some(({ systemStatus, tie }) => systemStatus === 'TOTAL_BLACKOUT' && !tie));
-  assert.ok(events.some(({ type }) => type === 'reset'));
-  assert.ok(events.some(({ type }) => type === 'warning'));
+  const blackout = readings.findIndex(({ systemStatus }) => systemStatus === 'TOTAL_BLACKOUT');
+  assert.ok(readings.slice(blackout + 1).some(({ f1, f2, tie }) => !f1 && f2 && tie));
+  assert.ok(events.some(({ text }) => text.includes('Tie K3 closed to supply Branch 2.')));
   simulator.stop();
   const count = readings.length + events.length;
   t.mock.timers.tick(60_000);

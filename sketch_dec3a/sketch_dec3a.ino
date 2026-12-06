@@ -7,7 +7,7 @@ LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 // Bluetooth Telemetry Configuration
 // Pin 10 = Arduino RX (connects directly to HC-05 TXD)
-// Pin 11 = Arduino TX (connects to HC-05 RXD)
+// Pin 11 = Arduino TX (connects directly to HC-05 RXD)
 #define BT_RX_PIN 10
 #define BT_TX_PIN 11
 SoftwareSerial BTSerial(BT_RX_PIN, BT_TX_PIN);
@@ -27,8 +27,9 @@ SoftwareSerial BTSerial(BT_RX_PIN, BT_TX_PIN);
 
 const float MAX_SIMULATED_CURRENT = 5.0; 
 const float FAULT_LIMIT = 3.0;           
-const unsigned long FAULT_DELAY = 1000;  
-const float CURRENT_DELTA_THRESHOLD = 0.08;
+const unsigned long FAULT_DELAY = 1000;        // 1.0s fault confirmation window
+const unsigned long AUTO_CLEAR_DELAY = 1500;   // 1.5s healthy dwell before restoring a branch
+const float CURRENT_DELTA_THRESHOLD = 0.08;    // Telemetry deadband filter
 
 float current1 = 0.0;
 float current2 = 0.0;
@@ -46,6 +47,13 @@ bool fault2Pending = false;
 bool systemTripped = false;
 bool manualTieOverride = false;
 
+// Independent Per-Branch Auto-Clearing Timers
+bool fault1ClearPending = false;
+unsigned long fault1ClearStart = 0;
+
+bool fault2ClearPending = false;
+unsigned long fault2ClearStart = 0;
+
 unsigned long fault1Start = 0;
 unsigned long fault2Start = 0;
 
@@ -58,7 +66,7 @@ void setRelay(byte pin, bool enabled) {
   digitalWrite(pin, enabled ? RELAY_ON : RELAY_OFF);
 }
 
-void showLCD(const char *line1, const char *line2) {
+void showLCD(const __FlashStringHelper *line1, const __FlashStringHelper *line2) {
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print(line1);
@@ -78,7 +86,7 @@ void applyRelayStates() {
   setRelay(RELAY1, !fault1);
   setRelay(RELAY2, !fault2);
 
-  // Normal rule: Tie closes if exactly one branch faulted, OR manual override is engaged
+  // Tie closes if exactly one branch faulted, OR manual override is engaged
   bool tieAction = (fault1 != fault2) || manualTieOverride;
   if (fault1 && fault2 && !manualTieOverride) tieAction = false;
   setRelay(RELAY3, tieAction);
@@ -88,15 +96,15 @@ void sendBluetoothTelemetry() {
   bool tieState = (fault1 != fault2) || manualTieOverride;
   if (fault1 && fault2 && !manualTieOverride) tieState = false;
 
-  BTSerial.print("DATA,B1:");
+  BTSerial.print(F("DATA,B1:"));
   BTSerial.print(current1, 2);
-  BTSerial.print(",B2:");
+  BTSerial.print(F(",B2:"));
   BTSerial.print(current2, 2);
-  BTSerial.print(",F1:");
+  BTSerial.print(F(",F1:"));
   BTSerial.print(fault1);
-  BTSerial.print(",F2:");
+  BTSerial.print(F(",F2:"));
   BTSerial.print(fault2);
-  BTSerial.print(",TIE:");
+  BTSerial.print(F(",TIE:"));
   BTSerial.println(tieState);
 
   lastSentCurrent1 = current1;
@@ -112,18 +120,20 @@ void executeSystemReset() {
     fault2 = false;
     fault1Pending = false;
     fault2Pending = false;
+    fault1ClearPending = false;
+    fault2ClearPending = false;
     systemTripped = false;
     manualTieOverride = false;
     applyRelayStates();
-    showLCD("SYSTEM RESET", "B1+B2 NORMAL");
-    Serial.println("SYSTEM RESET: Restored normal mode");
-    BTSerial.println("EVENT: Reset Executed -> Normal Grid Restored");
+    showLCD(F("SYSTEM RESET"), F("B1+B2 NORMAL"));
+    Serial.println(F("SYSTEM RESET: Restored normal mode"));
+    BTSerial.println(F("EVENT: Full System Reset -> Normal Grid Restored"));
     sendBluetoothTelemetry();
     delay(900);
   } else {
-    showLCD("FAULT PRESENT", "RESET BLOCKED");
-    Serial.println("RESET BLOCKED: Reading exceeds threshold");
-    BTSerial.println("WARNING: Reset Rejected -> Fault Condition Still Active");
+    showLCD(F("FAULT PRESENT"), F("RESET BLOCKED"));
+    Serial.println(F("RESET BLOCKED: Reading exceeds threshold"));
+    BTSerial.println(F("WARNING: Reset Rejected -> Fault Condition Still Active"));
     delay(700);
   }
 }
@@ -133,46 +143,45 @@ void handleRemoteCommands() {
     char cmd = (char)BTSerial.read();
 
     switch (cmd) {
-      case 'R': // Remote System Reset
+      case 'R':
       case 'r':
-        BTSerial.println("COMMAND: Executing Remote Reset...");
+        BTSerial.println(F("COMMAND: Manual Remote Reset Triggered"));
         executeSystemReset();
         break;
 
-      case '1': // Remote Force Trip Branch 1
+      case '1':
         fault1 = true;
         systemTripped = true;
         applyRelayStates();
-        showLCD("REMOTE COMMAND", "B1 FORCE TRIP");
-        BTSerial.println("ALERT: REMOTE TRIP COMMAND -> ISOLATING B1");
+        showLCD(F("REMOTE COMMAND"), F("B1 FORCE TRIP"));
+        BTSerial.println(F("ALERT: REMOTE TRIP COMMAND -> ISOLATING B1"));
         sendBluetoothTelemetry();
         break;
 
-      case '2': // Remote Force Trip Branch 2
+      case '2':
         fault2 = true;
         systemTripped = true;
         applyRelayStates();
-        showLCD("REMOTE COMMAND", "B2 FORCE TRIP");
-        BTSerial.println("ALERT: REMOTE TRIP COMMAND -> ISOLATING B2");
+        showLCD(F("REMOTE COMMAND"), F("B2 FORCE TRIP"));
+        BTSerial.println(F("ALERT: REMOTE TRIP COMMAND -> ISOLATING B2"));
         sendBluetoothTelemetry();
         break;
 
-      case 'T': // Toggle Manual Tie Relay Override
+      case 'T':
       case 't':
         manualTieOverride = !manualTieOverride;
         applyRelayStates();
         if (manualTieOverride) {
-          showLCD("REMOTE COMMAND", "TIE MANUAL ON");
-          BTSerial.println("EVENT: Manual Tie Override ENABLED");
+          showLCD(F("REMOTE COMMAND"), F("TIE MANUAL ON"));
+          BTSerial.println(F("EVENT: Manual Tie Override ENABLED"));
         } else {
-          showLCD("REMOTE COMMAND", "TIE MANUAL OFF");
-          BTSerial.println("EVENT: Manual Tie Override DISABLED");
+          showLCD(F("REMOTE COMMAND"), F("TIE MANUAL OFF"));
+          BTSerial.println(F("EVENT: Manual Tie Override DISABLED"));
         }
         sendBluetoothTelemetry();
         break;
 
       default:
-        // Ignore whitespace, line breaks, or unknown bytes
         break;
     }
   }
@@ -194,13 +203,13 @@ void setup() {
   lcd.init();
   lcd.backlight();
 
-  showLCD("SELF HEALING", "MICROGRID");
-  BTSerial.println("SYSTEM: Microgrid SCADA Receiver Active");
+  showLCD(F("SELF HEALING"), F("MICROGRID"));
+  BTSerial.println(F("SYSTEM: Microgrid Per-Branch Auto-Recloser Ready"));
   delay(1800);
 
   systemTripped = false;
   applyRelayStates();
-  showLCD("SYSTEM STARTED", "B1+B2 NORMAL");
+  showLCD(F("SYSTEM STARTED"), F("B1+B2 NORMAL"));
   delay(1200);
 
   current1 = readSimulatedCurrent(POT1);
@@ -209,13 +218,12 @@ void setup() {
 }
 
 void loop() {
-  // 1. Process incoming commands from the Dashboard
   handleRemoteCommands();
 
   current1 = readSimulatedCurrent(POT1);
   current2 = readSimulatedCurrent(POT2);
 
-  // Branch 1 Overcurrent Detection
+  // --- BRANCH 1 FAULT TRIP TIMING (> 3.0A for 1.0s) ---
   if (!fault1 && current1 > FAULT_LIMIT) {
     if (!fault1Pending) {
       fault1Pending = true;
@@ -224,14 +232,30 @@ void loop() {
     if (millis() - fault1Start >= FAULT_DELAY) {
       fault1 = true;
       fault1Pending = false;
-      Serial.println("BRANCH 1 FAULT DETECTED");
-      BTSerial.println("ALERT: BRANCH 1 FAULT DETECTED -> ISOLATING B1");
+      Serial.println(F("BRANCH 1 FAULT DETECTED"));
+      BTSerial.println(F("ALERT: BRANCH 1 FAULT DETECTED -> ISOLATING B1"));
     }
   } else if (!fault1) {
     fault1Pending = false;
   }
 
-  // Branch 2 Overcurrent Detection
+  // --- BRANCH 1 AUTO-CLEAR TIMING (< 3.0A for 1.5s) ---
+  if (fault1 && current1 < FAULT_LIMIT) {
+    if (!fault1ClearPending) {
+      fault1ClearPending = true;
+      fault1ClearStart = millis();
+    }
+    if (millis() - fault1ClearStart >= AUTO_CLEAR_DELAY) {
+      fault1 = false;
+      fault1ClearPending = false;
+      Serial.println(F("BRANCH 1 HEALTHY: Feeder Restored"));
+      BTSerial.println(F("EVENT: Branch 1 Auto-Cleared -> Feeder Restored"));
+    }
+  } else if (fault1) {
+    fault1ClearPending = false;
+  }
+
+  // --- BRANCH 2 FAULT TRIP TIMING (> 3.0A for 1.0s) ---
   if (!fault2 && current2 > FAULT_LIMIT) {
     if (!fault2Pending) {
       fault2Pending = true;
@@ -240,18 +264,33 @@ void loop() {
     if (millis() - fault2Start >= FAULT_DELAY) {
       fault2 = true;
       fault2Pending = false;
-      Serial.println("BRANCH 2 FAULT DETECTED");
-      BTSerial.println("ALERT: BRANCH 2 FAULT DETECTED -> ISOLATING B2");
+      Serial.println(F("BRANCH 2 FAULT DETECTED"));
+      BTSerial.println(F("ALERT: BRANCH 2 FAULT DETECTED -> ISOLATING B2"));
     }
   } else if (!fault2) {
     fault2Pending = false;
   }
 
-  if (fault1 || fault2) {
-    systemTripped = true;
+  // --- BRANCH 2 AUTO-CLEAR TIMING (< 3.0A for 1.5s) ---
+  if (fault2 && current2 < FAULT_LIMIT) {
+    if (!fault2ClearPending) {
+      fault2ClearPending = true;
+      fault2ClearStart = millis();
+    }
+    if (millis() - fault2ClearStart >= AUTO_CLEAR_DELAY) {
+      fault2 = false;
+      fault2ClearPending = false;
+      Serial.println(F("BRANCH 2 HEALTHY: Feeder Restored"));
+      BTSerial.println(F("EVENT: Branch 2 Auto-Cleared -> Feeder Restored"));
+    }
+  } else if (fault2) {
+    fault2ClearPending = false;
   }
 
-  // Physical push-button reset on Pin D2
+  // Update master tripped state
+  systemTripped = (fault1 || fault2);
+
+  // Manual push-button reset override
   if (digitalRead(RESET_BUTTON) == LOW) {
     executeSystemReset();
   }
@@ -261,19 +300,35 @@ void loop() {
   // LCD status display
   if (!systemTripped) {
     lcd.setCursor(0, 0);
-    lcd.print("B1:");
+    lcd.print(F("B1:"));
     lcd.print(current1, 1);
-    lcd.print(" B2:");
+    lcd.print(F(" B2:"));
     lcd.print(current2, 1);
-    lcd.print(" ");
+    lcd.print(F(" "));
     lcd.setCursor(0, 1);
-    lcd.print(manualTieOverride ? "TIE FORCED ON  " : "SYSTEM NORMAL  ");
+    lcd.print(manualTieOverride ? F("TIE FORCED ON  ") : F("SYSTEM NORMAL  "));
   } else if (fault1 && !fault2) {
-    showLCD("B1: ISOLATED", "B2: BACKUP CMD");
+    lcd.setCursor(0, 0);
+    lcd.print(F("B1: ISOLATED    "));
+    lcd.setCursor(0, 1);
+    lcd.print(fault1ClearPending ? F("B1 RESTORING..  ") : F("B2: BACKUP CMD  "));
   } else if (fault2 && !fault1) {
-    showLCD("B2: ISOLATED", "B1: BACKUP CMD");
+    lcd.setCursor(0, 0);
+    lcd.print(F("B2: ISOLATED    "));
+    lcd.setCursor(0, 1);
+    lcd.print(fault2ClearPending ? F("B2 RESTORING..  ") : F("B1: BACKUP CMD  "));
   } else {
-    showLCD("BOTH FAULTED", "BACKUP DISABLED");
+    // Both branches faulted (Blackout state)
+    lcd.setCursor(0, 0);
+    lcd.print(F("BOTH FAULTED    "));
+    lcd.setCursor(0, 1);
+    if (fault1ClearPending) {
+      lcd.print(F("B1 RECOVERING.. "));
+    } else if (fault2ClearPending) {
+      lcd.print(F("B2 RECOVERING.. "));
+    } else {
+      lcd.print(F("BACKUP DISABLED "));
+    }
   }
 
   // Event-driven telemetry transmission

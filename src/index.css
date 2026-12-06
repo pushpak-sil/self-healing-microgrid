@@ -515,6 +515,17 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible {
 .status-strip-title { font-size: 13px; font-weight: 500; color: var(--text-primary); white-space: nowrap; }
 .status-strip-detail { font-size: 13px; font-weight: 400; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.feeder-recovery-badge {
+  display: inline-block;
+  color: var(--tone-tie);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feeder-recovery-badge { animation: feeder-recovery-pulse 1.2s ease-in-out infinite alternate; }
+}
+@keyframes feeder-recovery-pulse { from { opacity: .72; } to { opacity: 1; } }
+.pot-slider-row .feeder-recovery-badge { grid-column: 2 / -1; margin-top: -6px; }
+
 .connection-notice {
   display: flex;
   align-items: center;
@@ -741,31 +752,6 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible {
 /* Floating Dock Buttons & Popovers */
 .dock-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .dock-btn { height: 30px; padding: 0 10px; font-size: 12px; font-weight: 600; }
-.auto-reclose-badge {
-  border-radius: 4px;
-  padding: 2px 4px;
-  background: #334155;
-  color: #f1f5f9;
-  font: 700 9px var(--sans);
-  white-space: nowrap;
-}
-.auto-reclose-switch[aria-checked="true"] .auto-reclose-badge { background: #047857; color: #fff; }
-.auto-reclose-banner {
-  position: absolute;
-  z-index: 8;
-  bottom: calc(100% + 8px);
-  inset-inline-end: 12px;
-  width: min(370px, calc(100% - 24px));
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #0f766e;
-  color: #f0fdfa;
-  background: #134e4a;
-  font: 600 12px/1.4 var(--sans);
-}
-.auto-reclose-banner:has([role="status"]) { border-color: #b45309; background: #78350f; color: #fff7ed; }
-.auto-reclose-banner-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
-.auto-reclose-banner progress { display: block; width: 100%; height: 5px; margin-top: 8px; accent-color: #34d399; }
 .btn.remote-reset-ready { background: #059669; border-color: #047857; color: #fff; }
 .btn.remote-reset-ready:hover:not(:disabled) { background: #10b981; }
 .btn.remote-reset-warning { background: #fef3c7; border-color: #d97706; color: #78350f; }
@@ -847,7 +833,6 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible {
 .log-list { list-style: none; margin: 0; padding: 0; }
 .log-row { display: grid; grid-template-columns: 56px 56px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border-hairline); align-items: baseline; }
 .log-row:last-child { border-bottom: none; }
-.log-row.auto-reclose { grid-template-columns: 56px 78px minmax(0, 1fr); }
 .log-row time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .log-tag { display: inline-block; padding: 0 4px; border-radius: 3px; font-size: 9px; font-weight: 600; text-align: center; background: var(--bg-inset); color: var(--text-secondary); }
 .log-row.alert .log-tag { background: color-mix(in srgb, var(--tone-danger) 14%, var(--bg-surface)); color: var(--tone-danger); }

@@ -12,8 +12,17 @@ export function durationText(ms: number) {
   return String(minutes).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 }
 
+export function BranchRecoveryBadge({ branch, remaining }: { branch: BranchIndex; remaining: number | null }) {
+  if (remaining === null) return null;
+  return (
+    <span className="feeder-recovery-badge">
+      B{branch + 1} Restoring{remaining > 0 ? ` (${remaining.toFixed(1)}s)…` : ' · awaiting confirmation'}
+    </span>
+  );
+}
+
 function BranchMeter({ branch }: { branch: BranchIndex }) {
-  const { telemetry, monitor, now } = useGrid();
+  const { telemetry, monitor, now, recoveryCountdowns } = useGrid();
   const current = branch === 0 ? telemetry?.b1 : telemetry?.b2;
   const fault = branch === 0 ? telemetry?.f1 : telemetry?.f2;
   const start = monitor.pending[branch];
@@ -24,7 +33,7 @@ function BranchMeter({ branch }: { branch: BranchIndex }) {
 
   let footText = '0–5.00 A range';
   if (margin !== null) {
-    if (fault) footText = 'Latched · Reset needed';
+    if (fault) footText = 'Latched · Reduce current';
     else if (start !== null) footText = remaining > 0 ? `Overload · ${elapsedText(remaining)}` : 'Tripping breaker';
     else if (margin < 0) footText = `${Math.abs(margin).toFixed(2)} A above trip`;
     else footText = `${margin.toFixed(2)} A below trip`;
@@ -54,7 +63,9 @@ function BranchMeter({ branch }: { branch: BranchIndex }) {
         </div>
       </div>
 
-      <p className="branch-meter-sub">{footText}</p>
+      <p className="branch-meter-sub">
+        {recoveryCountdowns[branch] === null ? footText : <BranchRecoveryBadge branch={branch} remaining={recoveryCountdowns[branch]} />}
+      </p>
     </article>
   );
 }
@@ -89,7 +100,9 @@ export function SequencePanel() {
   const sequence = monitor.sequence;
   const completed = sequence?.restore !== undefined ? 2 : sequence?.isolate !== undefined ? 1 : sequence ? 0 : -1;
 
-  const stateTitle = sequence
+  const stateTitle = monitor.restoredFeeder !== null
+    ? `Branch ${monitor.restoredFeeder} feeder restored`
+    : sequence
     ? `Branch ${sequence.branch + 1} ${sequence.restore !== undefined ? 'restored' : sequence.isolate !== undefined ? 'isolated' : 'confirming'}`
     : telemetry
       ? 'Monitoring'

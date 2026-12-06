@@ -19,11 +19,11 @@ Open the URL Vite prints, usually **http://localhost:5173/**. Install dependenci
 
 The trip ring estimates the remaining confirmation time from the first over-limit packet. Only a received fault flag confirms that a breaker tripped. Invalid packets leave the last valid reading in place. **Remote Grid Reset** sends a single `R` byte over the connected HC-05. The Arduino accepts the reset only when both branch currents are below 3.00 A. Check **Events** for the transmit record and the Arduino's reply. The relay display follows the next telemetry frame.
 
-**Auto-Reclose** starts off when the dashboard loads. When enabled, it watches for a latched trip and waits 2.5 seconds after both reported currents drop below 3.00 A. **Cancel** switches Auto-Reclose off. Manual reset remains available during the countdown. The Arduino checks the live current again when it receives `R`.
+Each tripped feeder recovers independently after its current stays below 3.00 A for 1.5 seconds. During a blackout, the first recovered feeder supplies both loads via K3 while the other breaker stays open. In live mode the Arduino controls recovery and the dashboard follows its telemetry. The countdown estimates recovery from received packets.
 
 ## Rehearse and record
 
-Choose **Simulate Hardware** or open **?demo=1**. The pots and fault buttons generate the same packet format. **Lower both** brings the simulated currents below the threshold so **Reset** can clear the latch. **Short spike** demonstrates a transient, and **Presentation** runs the scripted sequence when using Demo.
+Choose **Simulate Hardware** or open **?demo=1**. The pots and fault buttons generate the same packet format. Lower one pot to restore that feeder after the dwell, or use **Lower both** to start recovery on both feeders. **Remote Grid Reset** remains available and can clear both latches immediately when both currents are below the threshold. **Short spike** demonstrates a transient, and **Presentation** runs the scripted sequence when using Demo.
 
 **Record & Replay** captures DATA packets and events. Stop recording, then export JSON for replay or CSV for analysis. Disconnect or stop Demo before replaying. Play the session or scrub the slider. The browser retains the current recording until you close or reload the page, so download it to keep it.
 

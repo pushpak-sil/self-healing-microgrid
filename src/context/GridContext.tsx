@@ -1,19 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { sendSerialCommand, SerialService } from '../services/serialService.ts';
-import { autoRecloseSeconds, observeAutoReclose } from '../services/autoReclose.ts';
-import type { AutoRecloseDwell } from '../services/autoReclose.ts';
 import { startSimulator } from '../services/simulator.ts';
 import { createDemoController } from '../services/demoController.ts';
 import type { DemoController } from '../services/demoController.ts';
 import { acceptMessage, captureSample, emptyDashboard } from '../services/dashboardState.ts';
 import type { DashboardState } from '../services/dashboardState.ts';
 import { parseGridLine } from '../services/telemetry.ts';
-import { WINDOW_MS } from '../services/monitor.ts';
+import { feederRecoverySeconds, WINDOW_MS } from '../services/monitor.ts';
 import { MAX_DURATION, MAX_FRAMES } from '../services/recording.ts';
 import type { Recording } from '../services/recording.ts';
-import { SAMPLE_INTERVAL } from '../types/grid.ts';
-import type { Connection, GridTelemetry } from '../types/grid.ts';
+import { FEEDER_RECOVERY_MS, SAMPLE_INTERVAL } from '../types/grid.ts';
+import type { Connection } from '../types/grid.ts';
 
 type DemoAction = 'fault1' | 'fault2' | 'both' | 'safe' | 'reset' | 'spike';
 type Replay = { session: Recording; elapsed: number; playing: boolean };
@@ -27,9 +25,7 @@ interface GridState extends DashboardState {
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   resetGrid: () => Promise<void>;
-  autoResetEnabled: boolean;
-  setAutoResetEnabled: (enabled: boolean) => void;
-  autoResetCountdown: number | null;
+  recoveryCountdowns: readonly [number | null, number | null];
   sendRemoteCommand: (cmd: string) => Promise<boolean>;
   toggleDemo: () => Promise<void>;
   clearEvents: () => void;
@@ -58,16 +54,12 @@ export function GridProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState(emptyDashboard);
   const [clock, setClock] = useState(Date.now);
   const [automatic, setAutomatic] = useState(false);
-  const [autoResetEnabled, setAutoResetEnabledState] = useState(false);
-  const [autoResetCountdown, setAutoResetCountdown] = useState<number | null>(null);
   const [pots, setPots] = useState<[number, number]>([1.02, 0.98]);
   const [recording, setRecording] = useState(false);
   const [session, setSession] = useState<Recording | null>(null);
   const [replay, setReplay] = useState<Replay | null>(null);
   const serialSupported = window.isSecureContext && Boolean(navigator.serial);
   const mode = useRef(connection.kind);
-  const autoResetEnabledRef = useRef(false);
-  const autoResetDwell = useRef<AutoRecloseDwell>(null);
   const serial = useRef<SerialService | null>(null);
   const model = useRef(view);
   const demo = useRef<DemoController | null>(null);
@@ -82,22 +74,6 @@ export function GridProvider({ children }: { children: ReactNode }) {
     model.current = next;
     setView(next);
   }, []);
-
-  const syncAutoReclose = useCallback((telemetry: GridTelemetry | null) => {
-    const active = mode.current === 'connected' || mode.current === 'demo';
-    const now = performance.now();
-    const previous = autoResetDwell.current;
-    const next = observeAutoReclose(previous, active && autoResetEnabledRef.current ? telemetry : null, now);
-    if (next === previous) return;
-    autoResetDwell.current = next;
-    setAutoResetCountdown(autoRecloseSeconds(next, now));
-  }, []);
-
-  const setAutoResetEnabled = useCallback((enabled: boolean) => {
-    autoResetEnabledRef.current = enabled;
-    setAutoResetEnabledState(enabled);
-    syncAutoReclose(model.current.telemetry);
-  }, [syncAutoReclose]);
 
   const finishCapture = useCallback((now: number) => {
     const active = capture.current;
@@ -137,9 +113,8 @@ export function GridProvider({ children }: { children: ReactNode }) {
         setNotice('Recording limit reached. Download the saved session to keep it.');
       }
     }
-    if (message.kind === 'telemetry') syncAutoReclose(message.data);
     update(acceptMessage(model.current, message));
-  }, [finishCapture, syncAutoReclose, update]);
+  }, [finishCapture, update]);
 
   const toggleRecording = useCallback(() => {
     const now = Date.now();
@@ -154,10 +129,8 @@ export function GridProvider({ children }: { children: ReactNode }) {
 
   const changeConnection = useCallback((next: Connection) => {
     mode.current = next.kind;
-    syncAutoReclose(null);
-    if (next.kind === 'connected') syncAutoReclose(model.current.telemetry);
     setConnection(next);
-  }, [syncAutoReclose]);
+  }, []);
 
   const clearMeasurements = useCallback(() => {
     const { events, nextId } = model.current;
@@ -313,54 +286,22 @@ export function GridProvider({ children }: { children: ReactNode }) {
     return sendSerialCommand(cmd);
   }, []);
 
-  const logReset = useCallback((source: 'TX' | 'AUTO-RECLOSE', message: string) => {
-    update(acceptMessage(model.current, {
-      kind: 'event',
-      data: { timestamp: Date.now(), source, type: 'info', text: source + ': ' + message },
-    }));
-  }, [update]);
-
-  const resetGrid = useCallback(async (source: 'manual' | 'auto' = 'manual') => {
-    if (typeof autoResetDwell.current === 'number') {
-      autoResetDwell.current = 'attempted';
-      setAutoResetCountdown(null);
-    }
-
+  const resetGrid = useCallback(async () => {
     if (mode.current === 'demo') {
       if (autoDemo.current) autoDemo.current.reset();
       else demoAction('reset');
-      const telemetry = model.current.telemetry;
-      if (source === 'auto' && telemetry && !telemetry.f1 && !telemetry.f2) {
-        logReset('AUTO-RECLOSE', 'Clearance confirmed (< 3.00 A for 2.5s). Simulated auto-reset.');
-      }
       return;
     }
     if (mode.current !== 'connected') return;
     if (await sendRemoteCommand('R')) {
-      if (source === 'auto') {
-        logReset('AUTO-RECLOSE', 'Clearance confirmed (< 3.00 A for 2.5s). Transmitted [R] auto-reset.');
-      } else {
-        logReset('TX', 'Remote Reset Command [R] sent to microgrid');
-      }
+      update(acceptMessage(model.current, {
+        kind: 'event',
+        data: { timestamp: Date.now(), source: 'TX', type: 'info', text: 'TX: Remote Reset Command [R] sent to microgrid' },
+      }));
     } else {
       ingestLine('WARNING: Remote Reset Command [R] could not be sent.');
     }
-  }, [demoAction, ingestLine, logReset, sendRemoteCommand]);
-
-  const autoResetArmed = autoResetCountdown !== null;
-  useEffect(() => {
-    if (!autoResetArmed) return;
-    const timer = window.setInterval(() => {
-      const remaining = autoRecloseSeconds(autoResetDwell.current, performance.now());
-      if (remaining === null) return;
-      if (remaining === 0) {
-        void resetGrid('auto');
-      } else {
-        setAutoResetCountdown(remaining);
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [autoResetArmed, resetGrid]);
+  }, [demoAction, ingestLine, sendRemoteCommand, update]);
 
   useEffect(() => {
     if (connection.kind !== 'demo') return;
@@ -388,10 +329,11 @@ export function GridProvider({ children }: { children: ReactNode }) {
     };
   }, [connection.kind, automatic, ingestLine]);
 
-  // Adaptive ticker: 50ms only while a 1.0s trip ring or replay playback is active, otherwise 1000ms.
+  // Use the fast clock for animated protection timers and replay.
   const hasPendingTrip = view.monitor.pending.some((item) => item !== null);
   const isPlayingReplay = Boolean(replay?.playing);
-  const tickInterval = hasPendingTrip || isPlayingReplay ? 50 : 1000;
+  const recoveryActive = view.monitor.recoverySince.some((start) => start !== null && clock - start < FEEDER_RECOVERY_MS);
+  const tickInterval = hasPendingTrip || isPlayingReplay || recoveryActive ? 50 : 1000;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -427,15 +369,16 @@ export function GridProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const now = replay ? replay.session.started + replay.elapsed : clock;
+  const [b1RecoveryStart, b2RecoveryStart] = view.monitor.recoverySince;
   const value = useMemo<GridState>(() => ({
     ...view, connection, serialSupported, notice, now, connect, disconnect, resetGrid, sendRemoteCommand, toggleDemo,
     clearEvents, automatic, setAutomatic, pots, setPot, demoAction,
-    autoResetEnabled, setAutoResetEnabled, autoResetCountdown,
+    recoveryCountdowns: [feederRecoverySeconds(b1RecoveryStart, now), feederRecoverySeconds(b2RecoveryStart, now)],
     recording, session, toggleRecording, replay, openReplay, seekReplay, togglePlayback, closeReplay,
   }), [
     view, connection, serialSupported, notice, now, connect, disconnect, resetGrid, sendRemoteCommand, toggleDemo,
     clearEvents, automatic, pots, setPot, demoAction,
-    autoResetEnabled, setAutoResetEnabled, autoResetCountdown,
+    b1RecoveryStart, b2RecoveryStart,
     recording, session, toggleRecording, replay, openReplay, seekReplay, togglePlayback, closeReplay,
   ]);
 

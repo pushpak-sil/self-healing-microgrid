@@ -1,60 +1,31 @@
-import { TRIP_LIMIT } from '../types/grid.ts';
-import type { GridTelemetry } from '../types/grid.ts';
-import { parseGridLine } from './telemetry.ts';
+import { createDemoController } from './demoController.ts';
+import type { DemoController } from './demoController.ts';
 
 type Branch = 1 | 2;
-type SimulatorStep = { wait: number; lines: string[] };
-
-const normalStatus = 'STATUS: System Normal (B1 + B2 Active, Tie OFF)';
-const resetEvent = 'EVENT: Manual Reset Executed -> Normal Grid Restored';
-const resetRejected = 'WARNING: Reset Rejected -> Fault Condition Still Active';
+type SimulatorStep = { wait: number; currents: [number, number] };
 
 function normalCurrent() {
   return 1 + Math.random() * 1.5;
 }
 
-function packet(b1: number, b2: number, f1 = false, f2 = false) {
-  return ['DATA', 'B1:' + b1.toFixed(2), 'B2:' + b2.toFixed(2),
-    'F1:' + Number(f1), 'F2:' + Number(f2), 'TIE:' + Number(f1 !== f2)].join(',');
-}
-
-function faultAlert(branch: Branch) {
-  return 'ALERT: BRANCH ' + branch + ' FAULT DETECTED -> ISOLATING B' + branch;
-}
-
 function* scenario(branch: Branch): Generator<SimulatorStep> {
   const normalSteps = 5 + Math.floor(Math.random() * 5);
   for (let index = 0; index < normalSteps; index++) {
-    yield { wait: 700, lines: [packet(normalCurrent(), normalCurrent())] };
+    yield { wait: 700, currents: [normalCurrent(), normalCurrent()] };
   }
 
-  const otherCurrent = normalCurrent();
-  const b1 = branch === 1 ? 4.5 : otherCurrent;
-  const b2 = branch === 2 ? 4.5 : otherCurrent;
-  const tripB1 = branch === 1;
-  const tripB2 = branch === 2;
-  yield { wait: 1000, lines: [packet(b1, b2)] };
-  yield { wait: 1800, lines: [faultAlert(branch), packet(b1, b2, tripB1, tripB2)] };
-
-  if (tripB2) {
-    yield { wait: 1000, lines: [packet(4.5, 4.5, false, true)] };
-    yield { wait: 2200, lines: [faultAlert(1), packet(4.5, 4.5, true, true)] };
+  const healthyCurrent = normalCurrent();
+  if (branch === 1) {
+    yield { wait: 2800, currents: [4.5, healthyCurrent] };
+  } else {
+    yield { wait: 2800, currents: [healthyCurrent, 4.5] };
+    yield { wait: 3200, currents: [4.5, 4.5] };
+    yield { wait: 2000, currents: [normalCurrent(), 4.5] };
   }
-
-  yield { wait: 900, lines: [resetRejected] };
-  const safeB1 = normalCurrent();
-  const safeB2 = normalCurrent();
-  yield { wait: 750, lines: [packet(safeB1, safeB2, true, tripB2)] };
-  yield { wait: 950, lines: [resetEvent, packet(safeB1, safeB2), normalStatus] };
+  yield { wait: 2000, currents: [normalCurrent(), normalCurrent()] };
 }
 
-function* simulation(ordered: boolean, initialize = true): Generator<SimulatorStep, never> {
-  if (initialize) {
-    yield {
-      wait: 700,
-      lines: ['SYSTEM: Self-Healing Microgrid Simulator Initialized', normalStatus, packet(1.8, 1.48)],
-    };
-  }
+function* simulation(ordered: boolean): Generator<SimulatorStep, never> {
   for (;;) {
     const first = ordered || Math.random() < 0.5 ? 1 : 2;
     yield* scenario(first);
@@ -64,35 +35,29 @@ function* simulation(ordered: boolean, initialize = true): Generator<SimulatorSt
 
 export function startSimulator(onLine: (line: string) => void, ordered = false) {
   let steps = simulation(ordered);
-  let reading: GridTelemetry | null = null;
-  const emit = (line: string) => {
-    const message = parseGridLine(line);
-    if (message?.kind === 'telemetry') reading = message.data;
-    onLine(line);
-  };
+  let controller: DemoController | undefined;
   let timer: ReturnType<typeof setTimeout>;
 
   const next = () => {
     const { value } = steps.next();
-    value.lines.forEach(emit);
+    controller?.setValues(value.currents);
     timer = setTimeout(next, value.wait);
   };
 
-  timer = setTimeout(next, 0);
+  timer = setTimeout(() => {
+    controller = createDemoController(onLine, [1.8, 1.48]);
+    timer = setTimeout(next, 700);
+  }, 0);
+
   return {
-    stop: () => clearTimeout(timer),
-    reset() {
-      if (!reading) return;
-      const { b1, b2 } = reading;
-      if (b1 >= TRIP_LIMIT || b2 >= TRIP_LIMIT) {
-        emit(resetRejected);
-        return;
-      }
+    stop() {
       clearTimeout(timer);
-      emit(resetEvent);
-      emit(packet(b1, b2));
-      emit(normalStatus);
-      steps = simulation(ordered, false);
+      controller?.stop();
+    },
+    reset() {
+      if (!controller?.reset()) return;
+      clearTimeout(timer);
+      steps = simulation(ordered);
       timer = setTimeout(next, 950);
     },
   };

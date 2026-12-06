@@ -3,11 +3,10 @@ import type { RefObject } from 'react';
 import { ChevronUp, Database, FileText, Info, RotateCw, SlidersHorizontal, X } from 'lucide-react';
 import { useGrid } from '../context/GridContext.tsx';
 import { TRIP_LIMIT } from '../types/grid.ts';
-import { AUTO_RECLOSE_DWELL_MS } from '../services/autoReclose.ts';
 import { describeCircuit, lcdLines } from '../services/monitor.ts';
 import { downloadFile, readRecording, recordingCsv } from '../services/recording.ts';
 import { EventsPopover } from './EventTerminal.tsx';
-import { durationText } from './ProtectionDesk.tsx';
+import { BranchRecoveryBadge, durationText } from './ProtectionDesk.tsx';
 
 export function PairingDialog({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement | null> }) {
   useEffect(() => {
@@ -224,7 +223,7 @@ function SessionsPopover({ id, onError }: { id: string; onError: (error: string 
 
 function DemoControlsPopover({ id }: { id: string }) {
   const {
-    connection, pots, setPot, demoAction, automatic, setAutomatic, telemetry, resetGrid,
+    connection, pots, setPot, demoAction, automatic, setAutomatic, telemetry, resetGrid, recoveryCountdowns,
     replay, seekReplay, togglePlayback, closeReplay,
   } = useGrid();
 
@@ -284,6 +283,7 @@ function DemoControlsPopover({ id }: { id: string }) {
                     onChange={(e) => setPot(index, e.currentTarget.valueAsNumber)}
                   />
                   <output>{val.toFixed(2)} A</output>
+                  <BranchRecoveryBadge branch={index} remaining={recoveryCountdowns[index]} />
                 </label>
               );
             })}
@@ -365,49 +365,6 @@ function RemoteGridReset() {
   );
 }
 
-function AutoRecloseControls() {
-  const { connection, telemetry, autoResetEnabled, setAutoResetEnabled, autoResetCountdown } = useGrid();
-  const active = connection.kind === 'connected' || connection.kind === 'demo';
-  const overLimit = telemetry && (telemetry.b1 >= TRIP_LIMIT || telemetry.b2 >= TRIP_LIMIT);
-  const paused = active && autoResetEnabled && (telemetry?.f1 || telemetry?.f2) && overLimit;
-  const countingDown = autoResetCountdown !== null && autoResetCountdown > 0;
-
-  return (
-    <>
-      <button
-        type="button"
-        role="switch"
-        aria-label="Auto-Reclose Mode"
-        aria-checked={autoResetEnabled}
-        className="btn dock-btn auto-reclose-switch"
-        onClick={() => setAutoResetEnabled(!autoResetEnabled)}
-      >
-        <span>Auto-Reclose</span>
-        <span className="auto-reclose-badge">{autoResetEnabled ? 'AUTO ON' : 'MANUAL ONLY'}</span>
-      </button>
-      {(countingDown || paused) && (
-        <section className="auto-reclose-banner" aria-label="Auto-Reclose status">
-          {countingDown ? (
-            <>
-              <div className="auto-reclose-banner-row">
-                <span>Fault Cleared. Auto-Restoring grid in {autoResetCountdown.toFixed(1)}s…</span>
-                <button type="button" className="btn dock-btn" onClick={() => setAutoResetEnabled(false)}>Cancel</button>
-              </div>
-              <progress
-                aria-label="Auto-Reclose safety dwell"
-                max={AUTO_RECLOSE_DWELL_MS / 1000}
-                value={AUTO_RECLOSE_DWELL_MS / 1000 - autoResetCountdown}
-              />
-            </>
-          ) : (
-            <span role="status">Fault Active: Auto-reclose paused until current drops below 3.00 A</span>
-          )}
-        </section>
-      )}
-    </>
-  );
-}
-
 export function FooterControls({ onError }: { onError: (error: string | null) => void }) {
   const { connection, events, recording, replay } = useGrid();
   const hasSimOrReplay = connection.kind === 'demo' || Boolean(replay);
@@ -415,7 +372,6 @@ export function FooterControls({ onError }: { onError: (error: string | null) =>
   return (
     <div className="dock-actions hide-in-presentation" aria-label="Panels and controls">
       <RemoteGridReset />
-      <AutoRecloseControls />
       <button type="button" className="btn dock-btn" popoverTarget="events-popover">
         <FileText size={15} strokeWidth={1.5} />
         <span>Events</span>
