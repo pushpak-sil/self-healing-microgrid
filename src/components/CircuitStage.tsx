@@ -118,7 +118,7 @@ function getCutoutMeta(id: string): CutoutMeta {
       return {
         src: './cutouts/hc05.jpg',
         caption: 'HC-05 Bluetooth SPP Module',
-        why: 'Streams live Arduino telemetry wirelessly at 9600 baud directly from Arduino pin D11 TX into HC-05 RXD (powered from the 5 V buck converter).',
+        why: 'Exchanges telemetry and commands at 9600 baud. Arduino D11 sends telemetry to HC-05 RXD, and HC-05 TXD sends commands to Arduino D10.',
       };
     default:
       return {
@@ -297,16 +297,19 @@ function getComponentInfo(id: string, telemetry: GridTelemetry | null, connectio
         net: backup === 2 ? 'tie' : 'load2',
       };
     }
+    case 'U2.D10':
+    case 'HC-05.TXD':
+      return terminalInfo(id, UART_COMMAND_SIGNAL, telemetry ? 'signal' : 'off', 'uart');
     default:
       return {
         id: 'HC-05',
-        title: 'HC-05 Bluetooth Telemetry Radio',
+        title: 'HC-05 Bluetooth Serial Link',
         live: connection.kind === 'connected' ? `Transmitting live packets (${connection.label}, 9600 baud).`
           : connection.kind === 'demo' ? 'Simulator active (mirroring hardware Bluetooth packets).'
           : connection.kind === 'replay' ? 'Replaying recorded session telemetry.'
           : 'Waiting for Bluetooth COM port connection.',
         liveTone: connection.kind === 'connected' || connection.kind === 'demo' ? 'tie' : 'neutral',
-        plain: 'Sends current readings and trip alerts wirelessly from the Arduino to this dashboard.',
+        plain: 'Sends telemetry from Arduino D11 to the dashboard and forwards dashboard commands from HC-05 TXD to Arduino D10.',
         spec: 'Bluetooth SPP · 3.3 V · 9600 baud 8N1',
         net: 'uart',
       };
@@ -392,6 +395,17 @@ export function GroundSymbol({
   );
 }
 
+export const UART_COMMAND_SIGNAL = {
+  netName: 'HC-05 TXD → Arduino D10',
+  voltage: '3.3 V logic',
+  liveText: '9600-baud command line.',
+  plain: 'Carries Bluetooth commands from the HC-05 transmit pin to Arduino SoftwareSerial RX.',
+};
+
+function componentLabel(id: string) {
+  return id.replace(/^RV([12])(?=\.|$)/, 'Pot $1');
+}
+
 interface TerminalProps {
   id: string;
   x: number;
@@ -406,16 +420,20 @@ interface TerminalProps {
   onLeave: () => void;
 }
 
-export function Terminal({ id, x, y, netName, voltage, liveText, plain, tone, netGroup, onInspect, onLeave }: TerminalProps) {
-  const build = (): InspectorData => ({
+function terminalInfo(id: string, { netName, voltage, liveText, plain }: typeof UART_COMMAND_SIGNAL, tone: NetTone, netGroup: NetGroupId): InspectorData {
+  return {
     id,
-    title: `Terminal ${id} (${netName})`,
+    title: `Terminal ${componentLabel(id)} (${netName})`,
     live: liveText,
     liveTone: tone === 'fault' ? 'bad' : tone === 'backup' ? 'tie' : tone === 'off' ? 'neutral' : 'ok',
     plain,
     spec: `Net: ${netName} · ${voltage}`,
     net: netGroup,
-  });
+  };
+}
+
+export function Terminal({ id, x, y, netName, voltage, liveText, plain, tone, netGroup, onInspect, onLeave }: TerminalProps) {
+  const build = () => terminalInfo(id, { netName, voltage, liveText, plain }, tone, netGroup);
 
   return (
     <g
@@ -423,7 +441,7 @@ export function Terminal({ id, x, y, netName, voltage, liveText, plain, tone, ne
       data-terminal={id}
       role="button"
       tabIndex={0}
-      aria-label={`${id}, ${netName}, ${voltage}, ${liveText}`}
+      aria-label={`${componentLabel(id)}, ${netName}, ${voltage}, ${liveText}`}
       onPointerEnter={() => onInspect(build(), false)}
       onPointerLeave={onLeave}
       onFocus={() => onInspect(build(), false)}
@@ -767,21 +785,18 @@ export const CircuitStage = memo(function CircuitStage({
           <Wire d="M276 328H420" tone={sigTone} net="rv2" highlighted={activeNet === 'rv2'} />
           <Wire d="M276 424H420 M276 454H420" tone={sigTone} net="i2c" highlighted={activeNet === 'i2c'} />
 
-          {/* Explicit Unused Pins (x N/C) on Arduino U2 */}
+          {/* Unused external reset pin */}
           <line x1="402" y1="494" x2="420" y2="494" stroke="var(--net-off)" strokeWidth="1.6" strokeDasharray="3 3" />
           <path d="M394 490l7 8m0-8l-7 8" stroke="var(--net-fault)" strokeWidth="1.5" />
           <text className="sch-sub" x="389" y="497" textAnchor="end" style={{ fontSize: '9.5px' }}>N/C (No ext switch)</text>
-
-          <line x1="624" y1="450" x2="642" y2="450" stroke="var(--net-off)" strokeWidth="1.6" strokeDasharray="3 3" />
-          <path d="M645 446l7 8m0-8l-7 8" stroke="var(--net-fault)" strokeWidth="1.5" />
-          <text className="sch-sub" x="656" y="453" style={{ fontSize: '9.5px' }}>N/C (Dummy RX)</text>
 
           {/* Relay Control Signals */}
           <Wire d="M624 186H720" tone={!hasTelemetry ? 'off' : k1Closed ? '5v' : 'fault'} net="d4" highlighted={activeNet === 'd4'} />
           <Wire d="M624 296H720" tone={!hasTelemetry ? 'off' : k3Closed ? 'backup' : 'signal'} net="d6" highlighted={activeNet === 'd6'} />
           <Wire d="M624 406H720" tone={!hasTelemetry ? 'off' : k2Closed ? '5v' : 'fault'} net="d5" highlighted={activeNet === 'd5'} />
 
-          {/* Direct UART TX (Arduino D11 -> HC-05 RXD) */}
+          {/* UART command and telemetry wires. The gap marks an unconnected crossing. */}
+          <Wire d="M842 563H746V553 M746 543V450H624" tone={sigTone} net="uart" highlighted={activeNet === 'uart'} />
           <Wire d="M624 490H720V548H842" tone={sigTone} net="uart" highlighted={activeNet === 'uart'} />
 
           {/* ================= 4. LOAD & BACKUP TIE PATHS ================= */}
@@ -901,11 +916,11 @@ export const CircuitStage = memo(function CircuitStage({
             const over = amps !== undefined && amps > 3;
             const angle = -130 + 52 * (amps ?? 0);
             return (
-              <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`${id} Potentiometer`} {...hoverComp(id)}>
+              <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`Branch ${idx + 1} potentiometer`} {...hoverComp(id)}>
                 <rect className="sch-box" x="92" y={y} width="184" height="82" rx="7" />
                 <rect className="sch-card-head" x="93" y={y + 1} width="182" height="22" rx="6" />
                 <line className="sch-card-divider" x1="92" y1={y + 23} x2="276" y2={y + 23} />
-                <text className="sch-id" x="102" y={y + 16}>{id} · POT {idx + 1}</text>
+                <text className="sch-id" x="102" y={y + 16}>POT {idx + 1}</text>
                 <text className="sch-badge-text" x="266" y={y + 16} textAnchor="end" fill="var(--cad-muted)">10 kΩ</text>
 
                 <text className="sch-title" x="102" y={y + 41}>Branch {idx + 1} Load</text>
@@ -1046,7 +1061,7 @@ export const CircuitStage = memo(function CircuitStage({
                 <rect className="sch-card-head" x="721" y={top + 1} width="222" height="22" rx="6" />
                 <line className="sch-card-divider" x1="720" y1={top + 23} x2="944" y2={top + 23} />
 
-                <text className="sch-id" x="730" y={top + 16}>{id} · CB{branch}</text>
+                <text className="sch-id" x="730" y={top + 16}>{id}</text>
                 <text className="sch-badge-text" x="876" y={top + 16} textAnchor="end" fill={statusColor}>{statusText}</text>
 
                 <text className="sch-pin-label" x="728" y={top + 35}>VCC</text>
@@ -1184,13 +1199,13 @@ export const CircuitStage = memo(function CircuitStage({
             <text className="sch-pin-label" x="850" y="580" style={{ fontSize: '9px' }}>STATE</text>
 
             <text className="sch-title" x="898" y="542">9600 baud</text>
-            <text className="sch-sub" x="898" y="558">Direct D11 TX</text>
+            <text className="sch-sub" x="898" y="558">D11 TX / D10 RX</text>
             <text className="sch-pin-label" x="932" y="578" textAnchor="middle" style={{ fontSize: '9px' }}>GND</text>
             <path d="M986 520h14v7h-10v7h10v7h-10v7h14" fill="none" stroke={hasTelemetry ? 'var(--net-signal)' : 'var(--net-off)'} strokeWidth="1.7" />
           </g>
 
-          {/* Unused HC-05 Pins (EN, TXD, STATE) */}
-          {[517, 563, 577].map((py) => (
+          {/* Unused HC-05 pins (EN and STATE) */}
+          {[517, 577].map((py) => (
             <g key={py}>
               <line x1="831" y1={py} x2="842" y2={py} stroke="var(--net-off)" strokeWidth="1.3" />
               <path d={`M822 ${py - 4}l6 8m0-8l-6 8`} stroke="var(--net-fault)" strokeWidth="1.4" />
@@ -1203,7 +1218,7 @@ export const CircuitStage = memo(function CircuitStage({
           <text className="sch-sub" x="1064" y="533" style={{ fill: connection.kind === 'connected' ? 'var(--net-5v)' : connection.kind === 'demo' ? 'var(--net-signal)' : undefined, fontWeight: 700 }}>
             {connection.kind === 'connected' ? 'LIVE BT' : connection.kind === 'demo' ? 'DEMO' : '9600'}
           </text>
-          <text className="sch-pin-label" x="1064" y="547">-&gt; UI</text>
+          <text className="sch-pin-label" x="1064" y="547">↔ UI</text>
 
           {/* ================= 10. TERMINALS ================= */}
           <Terminal id="BT1.+" x={128} y={72} netName="Battery +" voltage="11.1 V" tone={vbTone} netGroup="vb"
@@ -1225,15 +1240,15 @@ export const CircuitStage = memo(function CircuitStage({
             liveText={hasTelemetry ? 'Steady +5V supply active.' : '5 V regulated output.'}
             plain="Supplies 5 V to pots, LCD, relay coils, and HC-05." onInspect={inspect} onLeave={scheduleLeave} />
 
-          <Terminal id="RV1.1" x={92} y={214} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V top reference." plain="Top leg of RV1." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="RV1.2" x={276} y={226} netName="RV1 Wiper -> A0" voltage="0–5 V" tone={sigTone} netGroup="rv1"
+          <Terminal id="RV1.1" x={92} y={214} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V top reference." plain="Top leg of Pot 1." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="RV1.2" x={276} y={226} netName="Pot 1 wiper → A0" voltage="0–5 V" tone={sigTone} netGroup="rv1"
             liveText={hasTelemetry ? `Sending ${b1.toFixed(2)} A scaled signal.` : 'Waiting.'} plain="Wiper output proportional to Branch 1 current." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="RV1.3" x={92} y={248} netName="Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V bottom leg." plain="Ground leg of RV1." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="RV1.3" x={92} y={248} netName="Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V bottom leg." plain="Ground leg of Pot 1." onInspect={inspect} onLeave={scheduleLeave} />
 
-          <Terminal id="RV2.1" x={92} y={316} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V top reference." plain="Top leg of RV2." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="RV2.2" x={276} y={328} netName="RV2 Wiper -> A1" voltage="0–5 V" tone={sigTone} netGroup="rv2"
+          <Terminal id="RV2.1" x={92} y={316} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V top reference." plain="Top leg of Pot 2." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="RV2.2" x={276} y={328} netName="Pot 2 wiper → A1" voltage="0–5 V" tone={sigTone} netGroup="rv2"
             liveText={hasTelemetry ? `Sending ${b2.toFixed(2)} A scaled signal.` : 'Waiting.'} plain="Wiper output proportional to Branch 2 current." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="RV2.3" x={92} y={350} netName="Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V bottom leg." plain="Ground leg of RV2." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="RV2.3" x={92} y={350} netName="Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V bottom leg." plain="Ground leg of Pot 2." onInspect={inspect} onLeave={scheduleLeave} />
 
           <Terminal id="LCD1.VCC" x={92} y={422} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V LCD supply." plain="Powers LCD1." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="LCD1.GND" x={92} y={464} netName="Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V return." plain="LCD ground." onInspect={inspect} onLeave={scheduleLeave} />
@@ -1242,8 +1257,8 @@ export const CircuitStage = memo(function CircuitStage({
 
           <Terminal id="U2.DC" x={522} y={148} netName="+VB VIN" voltage="11.1 V" tone={vbTone} netGroup="vb" liveText="Arduino VIN supply." plain="11.1 V input to Arduino VIN pin (barrel jack unused)." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.GND" x={522} y={514} netName="0 V Common Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V reference." plain="Arduino ground pin tied to common GND return." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="U2.A0" x={420} y={226} netName="Analog A0" voltage="0–5 V" tone={sigTone} netGroup="rv1" liveText={hasTelemetry ? `Reading I1 = ${b1.toFixed(2)} A.` : 'Awaiting RV1.'} plain="Reads Branch 1 dial." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="U2.A1" x={420} y={328} netName="Analog A1" voltage="0–5 V" tone={sigTone} netGroup="rv2" liveText={hasTelemetry ? `Reading I2 = ${b2.toFixed(2)} A.` : 'Awaiting RV2.'} plain="Reads Branch 2 dial." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="U2.A0" x={420} y={226} netName="Analog A0" voltage="0–5 V" tone={sigTone} netGroup="rv1" liveText={hasTelemetry ? `Reading I1 = ${b1.toFixed(2)} A.` : 'Awaiting Pot 1.'} plain="Reads Branch 1 dial." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="U2.A1" x={420} y={328} netName="Analog A1" voltage="0–5 V" tone={sigTone} netGroup="rv2" liveText={hasTelemetry ? `Reading I2 = ${b2.toFixed(2)} A.` : 'Awaiting Pot 2.'} plain="Reads Branch 2 dial." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.A4" x={420} y={424} netName="I²C SDA" voltage="5 V logic" tone={sigTone} netGroup="i2c" liveText="I²C data." plain="Hardware SDA pin." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.A5" x={420} y={454} netName="I²C SCL" voltage="5 V logic" tone={sigTone} netGroup="i2c" liveText="I²C clock." plain="Hardware SCL pin." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.D2" x={420} y={494} netName="Unused Pin D2" voltage="5 V pull-up (N/C)" tone="off" netGroup="d2" liveText="Unwired on hardware board (use on-board RST button instead)." plain="Configured INPUT_PULLUP in sketch_dec3a.ino for optional external reset; left unconnected here." onInspect={inspect} onLeave={scheduleLeave} />
@@ -1253,7 +1268,7 @@ export const CircuitStage = memo(function CircuitStage({
             liveText={k3Closed === undefined ? 'Standby.' : k3Closed ? 'LOW — K3 backup tie closed!' : 'HIGH — K3 open.'} plain="Active-LOW pin driving K3 tie." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.D5" x={624} y={406} netName="K2 Control" voltage={k2Closed ? '0 V (LOW)' : '5 V (HIGH)'} tone={!hasTelemetry ? 'off' : k2Closed ? '5v' : 'fault'} netGroup="d5"
             liveText={k2Closed === undefined ? 'Standby.' : k2Closed ? 'LOW — K2 closed.' : 'HIGH — K2 tripped open.'} plain="Active-LOW pin driving K2." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="U2.D10" x={624} y={450} netName="Unused Pin D10" voltage="Floating (N/C)" tone="off" netGroup="uart" liveText="SoftwareSerial dummy RX — not wired." plain="Defined as BT_RX_DUMMY in sketch_dec3a.ino; HC-05 TXD is left disconnected." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="U2.D10" x={624} y={450} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="U2.D11" x={624} y={490} netName="Serial TX (D11)" voltage="5 V logic" tone={sigTone} netGroup="uart" liveText="9600 baud TX." plain="Direct serial TX wire from Arduino D11 to HC-05 RXD." onInspect={inspect} onLeave={scheduleLeave} />
 
           <Terminal id="K1.VCC" x={720} y={168} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V coil supply." plain="Powers K1 coil." onInspect={inspect} onLeave={scheduleLeave} />
@@ -1295,7 +1310,7 @@ export const CircuitStage = memo(function CircuitStage({
           <Terminal id="HC-05.EN" x={842} y={517} netName="Unused EN" voltage="Floating (N/C)" tone="off" netGroup="uart" liveText="Not connected." plain="HC-05 AT command enable pin is unused in normal run mode." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="HC-05.VCC" x={842} y={533} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v" liveText="5 V power." plain="Powers HC-05 from U1 5 V rail." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="HC-05.RXD" x={842} y={548} netName="D11 Serial" voltage="5 V logic" tone={sigTone} netGroup="uart" liveText="Receiving Arduino D11 TX." plain="Wired directly to Arduino pin D11." onInspect={inspect} onLeave={scheduleLeave} />
-          <Terminal id="HC-05.TXD" x={842} y={563} netName="Unwired TXD" voltage="Floating (N/C)" tone="off" netGroup="uart" liveText="Not connected (one-way telemetry)." plain="HC-05 transmit pin is unused in this hardware build." onInspect={inspect} onLeave={scheduleLeave} />
+          <Terminal id="HC-05.TXD" x={842} y={563} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="HC-05.STATE" x={842} y={577} netName="Unused STATE" voltage="Floating (N/C)" tone="off" netGroup="uart" liveText="Not connected." plain="HC-05 link state pin is unused on this board." onInspect={inspect} onLeave={scheduleLeave} />
           <Terminal id="HC-05.GND" x={932} y={584} netName="0 V Common Ground" voltage="0 V" tone="gnd" netGroup="gnd" liveText="0 V return." plain="HC-05 ground tied to common GND return." onInspect={inspect} onLeave={scheduleLeave} />
         </svg>
@@ -1313,7 +1328,7 @@ export const CircuitStage = memo(function CircuitStage({
           >
             <div className="hw-insp-header">
               <div className="hw-insp-meta-row">
-                <span className="inspector-id">{liveHudData?.id ?? 'BOARD'}</span>
+                <span className="inspector-id">{componentLabel(liveHudData?.id ?? 'BOARD')}</span>
                 {pinned ? (
                   <button className="inspector-close" aria-label="Unpin inspector" onClick={() => { setPinned(null); setHovered(null); }}>
                     Unpin <X size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -1425,7 +1440,7 @@ export const CircuitStage = memo(function CircuitStage({
             <>
               <div className="inspector-hud-left">
                 <img className="inspector-strip-thumb" src={activeMeta.src} alt="" />
-                <span className="inspector-id">{liveHudData.id}</span>
+                <span className="inspector-id">{componentLabel(liveHudData.id)}</span>
                 <strong className="inspector-title">{liveHudData.title}</strong>
                 <span className={`inspector-live ${liveHudData.liveTone}`}>{liveHudData.live}</span>
               </div>

@@ -59,6 +59,8 @@ const LP2_X = -1.56;
 const LP_Z = 1.48;
 const HC05_X = 0.08;
 const HC05_Z = 1.94;
+const ARDUINO_D10: [number, number, number] = [U2_X - 0.06, 0.14, U2_Z - 0.43];
+const HC05_TXD: [number, number, number] = [HC05_X - 0.4, 0.055, HC05_Z + 0.05];
 
 const K1_X = 1.66;
 const K2_X = 2.62;
@@ -118,8 +120,8 @@ function createChassisSilkscreenTexture(): THREE.CanvasTexture {
   label('LP1 (12 V)', LP1_X, LP_Z - 0.42, 'center', 16);
   label('LP2 (12 V)', LP2_X, LP_Z - 0.42, 'center', 16);
   label('HC-05 BLUETOOTH SPP', HC05_X + 0.04, HC05_Z + 0.42, 'center', 16);
-  label('K1 (#1 BREAKER)', K1_X, 2.46, 'center', 15);
-  label('K2 (#2 BREAKER)', K2_X, 2.46, 'center', 15);
+  label('K1', K1_X, 2.46, 'center', 15);
+  label('K2', K2_X, 2.46, 'center', 15);
   label('K3 (BACKUP TIE)', K3_X, 2.46, 'center', 15);
 
   // Clean board pin legends below Pots (Relay NO/COM/NC & VCC/IN/GND are now printed directly on the 3D relays!)
@@ -272,7 +274,7 @@ function createUnoPcbTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#e0f2fe';
   const topPins = ['13', '12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', 'TX', 'RX'];
   topPins.forEach((p, i) => {
-    ctx.fillStyle = p === '11' || p === '6' || p === '5' || p === '4' ? '#fef08a' : '#e0f2fe';
+    ctx.fillStyle = p === '11' || p === '10' || p === '6' || p === '5' || p === '4' ? '#fef08a' : '#e0f2fe';
     ctx.fillText(p, 162 + i * 24, 48);
   });
   const botPins = ['5V', 'GND', 'VIN', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5'];
@@ -1380,7 +1382,7 @@ function WorkbenchContents({
         </group>
       ))}
 
-      {/* ================= 8. HC-05 Bluetooth SPP Module (Direct D11 -> RXD, 5 V / GND -> Buck) ================= */}
+      {/* ================= 8. HC-05 Bluetooth SPP Module (D11 to RXD, TXD to D10) ================= */}
       <group
         position={[HC05_X, 0, HC05_Z]}
         onPointerOver={(e) => { e.stopPropagation(); hcHandlers.onHover(); }}
@@ -1415,7 +1417,7 @@ function WorkbenchContents({
       {/* ================= 9. K1 (#1), K2 (#2), K3 (BACK UP) HW-307 RELAYS ================= */}
       <RelayCube3D
         position={[K1_X, 0, K_Z]}
-        label="K1 · #1"
+        label="K1"
         sublabel="D4 BREAKER"
         closed={k1Closed}
         powered={hasTelemetry}
@@ -1430,7 +1432,7 @@ function WorkbenchContents({
       />
       <RelayCube3D
         position={[K2_X, 0, K_Z]}
-        label="K2 · #2"
+        label="K2"
         sublabel="D5 BREAKER"
         closed={k2Closed}
         powered={hasTelemetry}
@@ -1670,7 +1672,7 @@ function WorkbenchContents({
         highlighted={activeData?.net === 'gnd'}
       />
 
-      {/* F. LCD I2C (A4/A5 -> LCD1 SDA/SCL), Relay Signals (D4/D5/D6), UART TX (D11 -> Divider -> HC-05) */}
+      {/* F. LCD I2C (A4/A5 -> LCD1 SDA/SCL), Relay Signals (D4/D5/D6), UART (D11 to RXD, TXD to D10) */}
       <JumperWire3D
         points={[[U2_X + 0.52, 0.14, U2_Z + 0.43], [U2_X + 0.52, 0.085, -0.26], [LCD_X + 0.84, 0.085, -0.26], [LCD_X + 0.84, 0.06, LCD_Z + 0.08]]}
         color="#38bdf8"
@@ -1715,6 +1717,35 @@ function WorkbenchContents({
         current={0.8}
         highlighted={activeData?.net === 'uart'}
       />
+
+      {/* HC-05 TXD to Arduino D10 RX */}
+      <JumperWire3D
+        points={[HC05_TXD, [-0.46, 0.16, HC05_TXD[2]], [-0.46, 0.16, -2.09],
+          [ARDUINO_D10[0], 0.16, -2.09], ARDUINO_D10]}
+        color="#38bdf8"
+        flow={false}
+        energized={hasTelemetry}
+        current={0}
+        highlighted={activeData?.net === 'uart'}
+      />
+      {([
+        ['HC-05.TXD', HC05_TXD],
+        ['U2.D10', ARDUINO_D10],
+      ] as const).map(([id, position]) => {
+        const { onHover, onUnhover, onSelect } = makeHandlers(id);
+        return (
+          <mesh
+            key={id}
+            position={position}
+            onPointerOver={(e) => { e.stopPropagation(); onHover(); }}
+            onPointerOut={(e) => { e.stopPropagation(); onUnhover(); }}
+            onClick={(e) => { e.stopPropagation(); onSelect(); }}
+          >
+            <sphereGeometry args={[0.045, 8, 8]} />
+            <meshBasicMaterial visible={false} />
+          </mesh>
+        );
+      })}
 
       {/* G. LOAD OUTPUTS & SELF-HEALING K3 BACKUP TIE BRIDGES (True Physics Flow Direction!) */}
       {/* 1. K1.COM -> LP1+ (Flows both when K1 closed AND when backup === 1 via K3!) */}

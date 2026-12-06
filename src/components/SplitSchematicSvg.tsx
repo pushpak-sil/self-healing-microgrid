@@ -6,6 +6,7 @@ import {
   GroundSymbol,
   PowerFlag5V,
   Terminal,
+  UART_COMMAND_SIGNAL,
   Wire,
   type InspectorData,
   type NetGroupId,
@@ -211,14 +212,10 @@ export function SplitSchematicSvg({
       <Wire d="M252 436H340" tone={sigTone} net="rv1" highlighted={activeNet === 'rv1'} />
       <Wire d="M252 526H340" tone={sigTone} net="rv2" highlighted={activeNet === 'rv2'} />
 
-      {/* Unused Pins D2 & D10 (Cleanly terminated with N/C x markers) */}
+      {/* Unused external reset pin */}
       <line x1="316" y1="586" x2="340" y2="586" stroke="var(--net-off)" strokeWidth="1.6" strokeDasharray="3 3" />
       <path d="M308 582l7 8m0-8l-7 8" stroke="var(--net-fault)" strokeWidth="1.5" />
       <text className="sch-sub" x="302" y="589" textAnchor="end" style={{ fontSize: '9.5px' }}>N/C (No ext switch)</text>
-
-      <line x1="546" y1="554" x2="568" y2="554" stroke="var(--net-off)" strokeWidth="1.6" strokeDasharray="3 3" />
-      <path d="M571 550l7 8m0-8l-7 8" stroke="var(--net-fault)" strokeWidth="1.5" />
-      <text className="sch-sub" x="582" y="557" style={{ fontSize: '9.5px' }}>N/C (Dummy RX)</text>
 
       {/* Relay Nested Control Bus (Zero Crossings Across Divider) */}
       <Wire d="M546 414H564V176H496V164" tone={!hasTelemetry ? 'off' : k1Closed ? '5v' : 'fault'} net="d4" highlighted={activeNet === 'd4'} />
@@ -228,7 +225,8 @@ export function SplitSchematicSvg({
       {/* I2C LCD Lines */}
       <Wire d="M546 492H640 M546 518H640" tone={sigTone} net="i2c" highlighted={activeNet === 'i2c'} />
 
-      {/* Direct UART TX (Arduino D11 -> HC-05 RXD) */}
+      {/* UART command and telemetry wires */}
+      <Wire d="M916 486H854V554H546" tone={sigTone} net="uart" highlighted={activeNet === 'uart'} />
       <Wire d="M546 584H868V504H916" tone={sigTone} net="uart" highlighted={activeNet === 'uart'} />
 
       {/* ================= 5. TOP ZONE COMPONENTS (BT1, SW1, U1, K1, K3, K2, LP1, LP2) ================= */}
@@ -305,7 +303,7 @@ export function SplitSchematicSvg({
             <rect className="sch-card-head" x={x + 1} y="75" width="234" height="22" rx="6" />
             <line className="sch-card-divider" x1={x} y1="97" x2={x + 236} y2="97" />
 
-            <text className="sch-id" x={x + 10} y="90">{id} · CB{branch}</text>
+            <text className="sch-id" x={x + 10} y="90">{id}</text>
             <text className="sch-badge-text" x={x + 226} y="90" textAnchor="end" fill={statusColor}>{statusText}</text>
 
             <text className="sch-pin-label" x={x + 8} y="117">VCC</text>
@@ -409,11 +407,11 @@ export function SplitSchematicSvg({
         const over = amps !== undefined && amps > 3;
         const angle = -130 + 52 * (amps ?? 0);
         return (
-          <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`${id} Potentiometer`} {...hoverComp(id)}>
+          <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`Branch ${idx + 1} potentiometer`} {...hoverComp(id)}>
             <rect className="sch-box" x="76" y={y} width="176" height="76" rx="7" />
             <rect className="sch-card-head" x="77" y={y + 1} width="174" height="21" rx="6" />
             <line className="sch-card-divider" x1="76" y1={y + 22} x2="252" y2={y + 22} />
-            <text className="sch-id" x="85" y={y + 15}>{id} · POT {idx + 1}</text>
+            <text className="sch-id" x="85" y={y + 15}>POT {idx + 1}</text>
             <text className="sch-badge-text" x="243" y={y + 15} textAnchor="end" fill="var(--cad-muted)">10 kΩ</text>
 
             <text className="sch-title" x="85" y={y + 39}>Branch {idx + 1}</text>
@@ -528,11 +526,11 @@ export function SplitSchematicSvg({
         <text className="sch-pin-label" x="1010" y="544" textAnchor="middle" style={{ fontSize: '9px' }}>GND</text>
 
         <text className="sch-title" x="976" y="500">UART · 9600</text>
-        <text className="sch-sub" x="976" y="516">Direct D11 TX</text>
+        <text className="sch-sub" x="976" y="516">D11 TX / D10 RX</text>
         <path d="M1076 474h14v7h-10v7h10v7h-10v7h14" fill="none" stroke={hasTelemetry ? 'var(--net-signal)' : 'var(--net-off)'} strokeWidth="1.7" />
       </g>
 
-      {[468, 486, 523].map((py) => (
+      {[468, 523].map((py) => (
         <g key={py}>
           <line x1="905" y1={py} x2="916" y2={py} stroke="var(--net-off)" strokeWidth="1.3" />
           <path d={`M896 ${py - 4}l6 8m0-8l-6 8`} stroke="var(--net-fault)" strokeWidth="1.4" />
@@ -544,7 +542,7 @@ export function SplitSchematicSvg({
       <text className="sch-sub" x="1142" y="486" style={{ fill: connection.kind === 'connected' ? 'var(--net-5v)' : connection.kind === 'demo' ? 'var(--net-signal)' : undefined, fontWeight: 700 }}>
         {connection.kind === 'connected' ? 'LIVE' : connection.kind === 'demo' ? 'DEMO' : '9600'}
       </text>
-      <text className="sch-pin-label" x="1142" y="500">→ UI</text>
+      <text className="sch-pin-label" x="1142" y="500">↔ UI</text>
 
       {/* ================= 7. INTERACTIVE TERMINAL NODES ================= */}
       <Terminal id="BT1.+" x={68} y={78} netName="Battery +" voltage="11.1 V" tone={vbTone} netGroup="vb"
@@ -587,9 +585,9 @@ export function SplitSchematicSvg({
       <Terminal id="K3.NO" x={934} y={226} netName="Tie Bus" voltage={lp2Lit ? '11.1 V' : '0 V'} tone={tieTone} netGroup="tie"
         liveText={k3Closed ? 'Bridging Node 2.' : 'Idle.'} plain="K3 normally-open terminal wired horizontally to Node 2." onInspect={inspect} onLeave={scheduleLeave} />
 
-      <Terminal id="RV1.2" x={252} y={436} netName="RV1 -> A0" voltage="0–5 V" tone={sigTone} netGroup="rv1"
+      <Terminal id="RV1.2" x={252} y={436} netName="Pot 1 wiper → A0" voltage="0–5 V" tone={sigTone} netGroup="rv1"
         liveText={hasTelemetry ? `Sending ${b1.toFixed(2)} A scaled signal.` : 'Waiting.'} plain="Branch 1 wiper output to Arduino A0." onInspect={inspect} onLeave={scheduleLeave} />
-      <Terminal id="RV2.2" x={252} y={526} netName="RV2 -> A1" voltage="0–5 V" tone={sigTone} netGroup="rv2"
+      <Terminal id="RV2.2" x={252} y={526} netName="Pot 2 wiper → A1" voltage="0–5 V" tone={sigTone} netGroup="rv2"
         liveText={hasTelemetry ? `Sending ${b2.toFixed(2)} A scaled signal.` : 'Waiting.'} plain="Branch 2 wiper output to Arduino A1." onInspect={inspect} onLeave={scheduleLeave} />
 
       <Terminal id="U2.DC" x={396} y={382} netName="+VB VIN" voltage="11.1 V" tone={vbTone} netGroup="vb"
@@ -602,13 +600,13 @@ export function SplitSchematicSvg({
         liveText={k2Closed === undefined ? 'Standby.' : k2Closed ? 'LOW — K2 closed.' : 'HIGH — K2 tripped.'} plain="Drives K2 breaker." onInspect={inspect} onLeave={scheduleLeave} />
       <Terminal id="U2.D2" x={340} y={586} netName="Unused D2" voltage="N/C" tone="off" netGroup="d2"
         liveText="Unwired on hardware board." plain="Optional INPUT_PULLUP reset pin in firmware; use U2.RST button instead." onInspect={inspect} onLeave={scheduleLeave} />
-      <Terminal id="U2.D10" x={546} y={554} netName="Unused D10" voltage="N/C" tone="off" netGroup="uart"
-        liveText="Dummy SoftwareSerial RX (not wired)." plain="Reserved as SoftwareSerial RX in sketch_dec3a.ino; no wire fitted." onInspect={inspect} onLeave={scheduleLeave} />
+      <Terminal id="U2.D10" x={546} y={554} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
       <Terminal id="U2.D11" x={546} y={584} netName="Arduino TX (D11)" voltage="5 V logic" tone={sigTone} netGroup="uart"
         liveText="Streaming 9600-baud telemetry." plain="Direct serial TX wire from D11 to HC-05 RXD." onInspect={inspect} onLeave={scheduleLeave} />
 
       <Terminal id="HC-05.VCC" x={968} y={434} netName="+5V" voltage="5.0 V" tone={v5Tone} netGroup="5v"
         liveText="5 V HC-05 power." plain="Supplies 5 V to the Bluetooth module." onInspect={inspect} onLeave={scheduleLeave} />
+      <Terminal id="HC-05.TXD" x={916} y={486} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
       <Terminal id="HC-05.RXD" x={916} y={504} netName="D11 Serial" voltage="5 V logic" tone={sigTone} netGroup="uart"
         liveText="Receiving Arduino D11 TX." plain="Connected directly to Arduino pin D11." onInspect={inspect} onLeave={scheduleLeave} />
     </svg>

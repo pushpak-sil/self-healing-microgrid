@@ -7,6 +7,7 @@ import { thermalWireColor, type SolvedCircuitPhysics } from '../services/mnaSolv
 import type { Connection, GridTelemetry } from '../types/grid.ts';
 import {
   Terminal,
+  UART_COMMAND_SIGNAL,
   Wire,
   type InspectorData,
   type NetGroupId,
@@ -246,11 +247,8 @@ export function WorkbenchSchematicSvg({
       <path d={`M${pinD2 - 3.5} 204l7 7m0-7l-7 7`} stroke="var(--net-fault)" strokeWidth="1.4" />
       <text className="sch-sub" x={pinD2 + 6} y="210" style={{ fontSize: '9px' }}>D2 N/C</text>
 
-      <line x1={pinD10} y1={pTopY} x2={pinD10} y2="210" stroke="var(--net-off)" strokeWidth="1.4" strokeDasharray="2 2" />
-      <path d={`M${pinD10 - 3.5} 204l7 7m0-7l-7 7`} stroke="var(--net-fault)" strokeWidth="1.4" />
-      <text className="sch-sub" x={pinD10 - 6} y="210" textAnchor="end" style={{ fontSize: '9px' }}>D10 N/C</text>
-
-      {/* Direct UART D11 TX routed cleanly left outside Uno x=414 down to HC-05 RXD */}
+      {/* UART command and telemetry jumpers routed outside the Uno */}
+      <Wire d={`M792 538H408V202H${pinD10}V${pTopY}`} tone={sigTone} net="uart" highlighted={activeNet === 'uart'} />
       <Wire
         d={`M${pinD11} ${pTopY}V214H414V514H792`}
         tone={sigTone}
@@ -384,14 +382,14 @@ export function WorkbenchSchematicSvg({
         const amps = idx === 0 ? b1 : b2;
         const over = amps > 3;
         return (
-          <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`${id} Potentiometer`} {...hoverComp(id)}>
+          <g key={id} className={`sch-interactive${activeData?.id === id ? ' is-active' : ''}`} data-component={id} role="button" tabIndex={0} aria-label={`Branch ${idx + 1} potentiometer`} {...hoverComp(id)}>
             <rect className="sch-box-subtle" x="46" y={y} width="206" height="72" rx="7" />
             <foreignObject x="52" y={y + 6} width="76" height="76" style={{ pointerEvents: 'none' }}>
               <div style={{ transform: 'scale(0.82)', transformOrigin: 'top left', pointerEvents: 'none' }}>
                 <wokwi-potentiometer ref={idx === 0 ? rv1Ref : rv2Ref} min={0} max={500} value={Math.round(amps * 100)} />
               </div>
             </foreignObject>
-            <text className="sch-id" x="126" y={y + 20}>{id} · 10 kΩ</text>
+            <text className="sch-id" x="126" y={y + 20}>POT {idx + 1} · 10 kΩ</text>
             <text className="sch-sub" x="126" y={y + 35}>Branch {idx + 1}</text>
             <text className="sch-title" x="126" y={y + 51} style={{ fill: over ? 'var(--net-fault)' : 'var(--cad-ink)', fontWeight: 700 }}>
               {hasTelemetry ? `${amps.toFixed(2)} A` : '0–5.00 A'}
@@ -537,6 +535,7 @@ export function WorkbenchSchematicSvg({
         <circle cx="832" cy="492" r="3.6" fill={hasTelemetry ? '#22d3ee' : '#1e293b'} />
         <text x="806" y="489" fill="#f0fdf4" fontSize="8" fontWeight="700" fontFamily="var(--mono)">VCC</text>
         <text x="806" y="518" fill="#f0fdf4" fontSize="8" fontWeight="700" fontFamily="var(--mono)">RXD</text>
+        <text x="806" y="542" fill="#f0fdf4" fontSize="8" fontWeight="700" fontFamily="var(--mono)">TXD</text>
         <text x="806" y="566" fill="#f0fdf4" fontSize="8" fontWeight="700" fontFamily="var(--mono)">GND</text>
         <text x="889" y="594" textAnchor="middle" className="sch-pin-label">
           HC-05 Bluetooth SPP · {connection.kind === 'connected' ? 'LIVE COM' : connection.kind === 'demo' ? 'DEMO' : '9600 baud'}
@@ -563,16 +562,18 @@ export function WorkbenchSchematicSvg({
       <Terminal id="U2.D5" x={pinD5} y={pTopY} netName="D5 (K2)" voltage={`${physics.nodes['U2.D5'].toFixed(2)} V`} tone={!hasTelemetry ? 'off' : k2Closed ? '5v' : 'fault'} netGroup="d5"
         liveText={`MNA Pin: ${physics.nodes['U2.D5'].toFixed(2)} V (${k2Closed ? 'LOW ON' : 'HIGH OFF'}).`}
         plain="Active-LOW trigger wired from Arduino pin 5 to K2." onInspect={inspect} onLeave={scheduleLeave} />
+      <Terminal id="U2.D10" x={pinD10} y={pTopY} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
+      <Terminal id="HC-05.TXD" x={792} y={538} {...UART_COMMAND_SIGNAL} tone={sigTone} netGroup="uart" onInspect={inspect} onLeave={scheduleLeave} />
       <Terminal id="U2.D11" x={pinD11} y={pTopY} netName="D11 TX" voltage={`${physics.nodes['U2.D11'].toFixed(2)} V`} tone={sigTone} netGroup="uart"
         liveText={`MNA Pin: ${physics.nodes['U2.D11'].toFixed(2)} V direct UART TX.`}
         plain="Direct 9600-baud serial output pin wired to HC-05 RXD." onInspect={inspect} onLeave={scheduleLeave} />
 
       <Terminal id="U2.A0" x={pinA0} y={pBotY} netName="Analog A0" voltage={`${physics.nodes['U2.A0'].toFixed(2)} V`} tone={sigTone} netGroup="rv1"
         liveText={`MNA Wiper: ${physics.nodes['U2.A0'].toFixed(2)} V (I1=${b1.toFixed(2)} A).`}
-        plain="RV1 analog sense pin on Arduino A0." onInspect={inspect} onLeave={scheduleLeave} />
+        plain="Pot 1 analog sense pin on Arduino A0." onInspect={inspect} onLeave={scheduleLeave} />
       <Terminal id="U2.A1" x={pinA1} y={pBotY} netName="Analog A1" voltage={`${physics.nodes['U2.A1'].toFixed(2)} V`} tone={sigTone} netGroup="rv2"
         liveText={`MNA Wiper: ${physics.nodes['U2.A1'].toFixed(2)} V (I2=${b2.toFixed(2)} A).`}
-        plain="RV2 analog sense pin on Arduino A1." onInspect={inspect} onLeave={scheduleLeave} />
+        plain="Pot 2 analog sense pin on Arduino A1." onInspect={inspect} onLeave={scheduleLeave} />
 
       <Terminal id="node1" x={992} y={96} netName="Load Node 1" voltage={`${physics.node1V.toFixed(2)} V`} tone={load1AfterNodeTone} netGroup={backup === 1 ? 'tie' : 'load1'}
         liveText={`MNA Node 1: ${physics.node1V.toFixed(2)} V · ${(physics.lamp1CurrentA * 1000).toFixed(0)} mA COB`}

@@ -10,6 +10,7 @@ export type ProbeNodeKey =
   | 'U2.D4'
   | 'U2.D6'
   | 'U2.D5'
+  | 'U2.D10'
   | 'U2.D11'
   | 'LCD1.SDA'
   | 'LCD1.SCL'
@@ -139,8 +140,9 @@ export function solveMicrogridPhysics(telemetry: GridTelemetry | null): SolvedCi
   const N_TX = 5;
   const N_A0 = 6;
   const N_A1 = 7;
+  const N_RX = 8;
 
-  const net = new MnaNetwork(8);
+  const net = new MnaNetwork(9);
 
   // 1. 3x18650 nominal 11.10 V battery with 0.22 ohm pack ESR
   net.source(N_BAT, 11.1, 0.22);
@@ -184,12 +186,15 @@ export function solveMicrogridPhysics(telemetry: GridTelemetry | null): SolvedCi
   net.resistor(N_NODE1, -1, 54);
   net.resistor(N_NODE2, -1, 54);
 
-  // 5. Arduino D11 TX -> direct wire (no voltage divider) -> HC-05 RXD
+  // 5. UART idle levels: Arduino D11 drives RXD, and HC-05 TXD drives Arduino D10.
   if (powered) {
     net.source(N_TX, 4.98, 25);
     net.resistor(N_TX, -1, 100000); // HC-05 RXD input impedance
+    net.source(N_RX, 3.3, 25);
+    net.resistor(N_RX, -1, 100000); // Arduino D10 input impedance
   } else {
     net.resistor(N_TX, -1, 1000);
+    net.resistor(N_RX, -1, 1000);
   }
 
   // 6. RV1 / RV2 potentiometers (10 k ohm wiper divider modeled as Thevenin leg)
@@ -235,6 +240,7 @@ export function solveMicrogridPhysics(telemetry: GridTelemetry | null): SolvedCi
     'U2.D4': !powered ? 0 : k1Closed ? 0.05 : rail5vV,
     'U2.D6': !powered ? 0 : k3Closed ? 0.05 : rail5vV,
     'U2.D5': !powered ? 0 : k2Closed ? 0.05 : rail5vV,
+    'U2.D10': v[N_RX],
     'U2.D11': v[N_TX],
     'LCD1.SDA': powered ? rail5vV : 0,
     'LCD1.SCL': powered ? rail5vV : 0,
@@ -269,6 +275,7 @@ export function resolveProbeVoltage(physics: SolvedCircuitPhysics, id: string): 
     const key = id as ProbeNodeKey;
     return { key, voltage: physics.nodes[key] };
   }
+  if (id === 'HC-05.TXD') return { key: 'U2.D10', voltage: physics.nodes['U2.D10'] };
   const base = id.split('.')[0];
   if (id === 'BT1.−' || id === 'U1.GND' || id === 'U2.GND' || id === 'HC-05.GND' || id === 'LP1.−' || id === 'LP2.−') {
     return { key: 'GND', voltage: 0 };
